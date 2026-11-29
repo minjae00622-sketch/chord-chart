@@ -30,6 +30,7 @@ button{font:inherit;color:inherit}
 .sheet{position:sticky;top:72px}
 .paper{background:#fff;border-radius:6px;box-shadow:0 1px 2px rgba(0,0,0,.08),0 12px 32px rgba(20,30,50,.16);touch-action:manipulation}
 canvas{display:block;width:100%;height:auto;border-radius:6px;cursor:pointer}
+.pagenav{justify-content:center;margin-top:10px}.pagenav .chip.on{background:var(--acc);color:var(--accInk);border-color:var(--acc)}
 .count{margin-top:8px;color:var(--mute);font-size:13px;text-align:center}
 .ed{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:12px;box-shadow:0 6px 20px rgba(20,30,50,.10)}
 .side .ed{position:sticky;top:68px;z-index:3}
@@ -137,6 +138,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
   <div class="grid">
     <div class="sheet">
       <div class="paper"><canvas id="cv" aria-label="코드표 미리보기. 마디를 눌러 코드를 입력하세요."></canvas></div>
+      <div class="chips pagenav" id="pageNav" hidden></div>
       <div class="count" id="count"></div>
     </div>
     <div class="side">
@@ -233,7 +235,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
         <div class="sec">
           <h2>격자</h2>
           <div class="chips" style="margin-bottom:6px"><button class="chip" data-rows="8">32마디</button><button class="chip" data-rows="12">48마디</button><button class="chip" data-rows="16">64마디</button></div>
-          <div class="row"><span>줄 수</span><div class="step" data-k="rows" data-min="2" data-max="30"><button aria-label="줄이기">−</button><output></output><button aria-label="늘리기">+</button></div></div>
+          <div class="row"><span>줄 수 (한 장에)</span><div class="step" data-k="rows" data-min="2" data-max="30"><button aria-label="줄이기">−</button><output></output><button aria-label="늘리기">+</button></div></div>
+          <div class="row"><span>페이지 수 (곡이 길면 여러 장으로)</span><div class="step" data-k="pages" data-min="1" data-max="4"><button aria-label="줄이기">−</button><output></output><button aria-label="늘리기">+</button></div></div>
           <div class="row"><span>한 줄 마디 수</span><div class="step" data-k="bars" data-min="1" data-max="8"><button aria-label="줄이기">−</button><output></output><button aria-label="늘리기">+</button></div></div>
           <div class="row"><span>용지 방향</span><div class="seg" data-k="orient"><button data-v="p">세로</button><button data-v="l">가로</button></div></div>
           <div class="toggles">
@@ -309,7 +312,7 @@ const secLabel = q => { if (q.label) return q.label; if (q.cid) return (customOf
 const subsOf = l => capAbbr(l[2]).split("/").map(t => t.trim()).filter(Boolean);
 const LAYOUT = {rows:12,bars:4,group:0,orient:"p",labelCol:true,labelGray:false,half:false,numbers:false,finalBar:true,
   title:true,fields:NEW_FIELDS,legendOn:true,memoOn:true,memo:3,memoCols:"1",fillAlpha:"0.45",secNames:true,
-  printChords:true,flats:"1",showMeter:false,legend:LEGEND};
+  printChords:true,flats:"1",showMeter:false,pages:1,legend:LEGEND};
 const KEY = "chordchart-app-v1";
 const clone = o => JSON.parse(JSON.stringify(o));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -369,11 +372,14 @@ function meterAt(k) { for (let i = S.meters.length - 1; i >= 0; i--) { const q =
 const INK = "#2b2b2b", MID = "#8a8a8a", LIGHT = "#c9c9c9", PT = 0.3528;
 const FONT = 'system-ui, "Noto Sans KR", "Noto Sans CJK KR", sans-serif';
 const dims = () => st.orient === "p" ? [210, 297] : [297, 210];
-function rowBarsOf() { const ov = {}; S.rowBars.forEach(o => { if (o.row >= 1 && o.row <= st.rows) ov[o.row - 1] = Math.max(1, Math.min(8, o.bars | 0)); });
-  return Array.from({length: st.rows}, (_, r) => ov[r] || st.bars); }
+const pagesN = () => Math.max(1, Math.min(4, st.pages | 0 || 1));
+function rowBarsOf() { const n = st.rows * pagesN(), ov = {}; S.rowBars.forEach(o => { if (o.row >= 1 && o.row <= n) ov[o.row - 1] = Math.max(1, Math.min(8, o.bars | 0)); });
+  return Array.from({length: n}, (_, r) => ov[r] || st.bars); }
+function pageOf(k) { const RB = rowBarsOf(); let acc = 0; for (let r = 0; r < RB.length; r++) { acc += RB[r]; if (k <= acc) return Math.floor(r / st.rows); } return pagesN() - 1; }
 const total = () => rowBarsOf().reduce((a, b) => a + b, 0);
 
-function draw(ctx, s, selBar) {
+function draw(ctx, s, selBar, page) {
+  page = page || 0; const PG = pagesN();
   const [W, H] = dims();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -384,6 +390,14 @@ function draw(ctx, s, selBar) {
   const font = (pt, w) => { ctx.font = `${w || 400} ${pt * PT}px ${FONT}`; };
   const text = (x, y, t, pt, c, w) => { font(pt, w); ctx.fillStyle = c; ctx.textBaseline = "alphabetic"; ctx.fillText(t, x, y); };
   let y = 10;
+  if (page > 0) {
+    /* following pages: a small running title instead of the full header */
+    const t = (S.title || "").replace(/\s*\n\s*/g, " ");
+    text(L, 15, t, 9, INK, 700); font(9, 700);
+    text(L + (t ? ctx.measureText(t).width + 3 : 0), 15, `${page + 1}/${PG}`, 8, MID, 500);
+    y = 17;
+  } else {
+  if (PG > 1) text(L, 12, `1/${PG}`, 8, MID, 500);
   /* legend block, top right, two rows */
   const usedC = [...new Set(S.sections.filter(q => q.cid && customOf(q.cid)).map(q => q.cid))].map(customOf);
   const items = st.legend.filter(l => l[0].trim()).concat(usedC.map(c => [c.label, c.color, ""])), lab = it => it[2] ? capAbbr(it[2]) : it[0];
@@ -436,13 +450,15 @@ function draw(ctx, s, selBar) {
       x += fw + GAP; });
     y += 11;
   }
+  }
   const GY = y + 3, memoOn = st.memoOn && st.memo > 0, memoH = memoOn ? st.memo * 7 + 6 : 0;
   const GB = H - 10 - memoH - (memoH ? 4 : 0), rowH = (GB - GY) / st.rows, LAB = st.labelCol ? 10 : 0, RB = rowBarsOf();
   const secOf = k => { for (let i = S.sections.length - 1; i >= 0; i--) { const q = S.sections[i];
     if (k >= q.from && k <= q.to && secValid(q)) return q; } return null; };
-  let k0 = 0;
+  const base = page * st.rows;
+  let k0 = RB.slice(0, base).reduce((a, b) => a + b, 0);
   for (let r = 0; r < st.rows; r++) {
-    const nb = RB[r], BW = (R - L - LAB) / nb, y0 = GY + r * rowH;
+    const nb = RB[base + r], BW = (R - L - LAB) / nb, y0 = GY + r * rowH;
     ctx.globalAlpha = +st.fillAlpha;
     for (let b = 0; b < nb; b++) { const q = secOf(k0 + b + 1);
       if (q) { ctx.fillStyle = secColor(q); ctx.fillRect(L + LAB + b * BW, y0, BW, rowH); } }
@@ -636,13 +652,17 @@ function drawChords(ctx, list, x, y, w, h, font) {
 
 /* ---------- preview + editor ---------- */
 const cv = $("cv");
-let cells = [], sel = 0;
+let cells = [], sel = 0, curPage = 0;
 function render() {
   const [W, H] = dims(), dpr = Math.min(window.devicePixelRatio || 1, 2);
   const s = (cv.parentElement.clientWidth || 400) * dpr / W;
   cv.width = Math.round(W * s); cv.height = Math.round(H * s);
-  cells = draw(cv.getContext("2d"), s, sel);
-  $("count").textContent = `${total()}마디 · ${normMeter(S.meter) || "4/4"} · A4 ${st.orient === "p" ? "세로" : "가로"} · 마디를 눌러 코드 입력`;
+  curPage = Math.min(curPage, pagesN() - 1);
+  cells = draw(cv.getContext("2d"), s, sel, curPage);
+  const PG = pagesN(), pn = $("pageNav");
+  pn.hidden = PG < 2;
+  pn.innerHTML = PG < 2 ? "" : Array.from({length: PG}, (_, i) => `<button class="chip${i === curPage ? " on" : ""}" data-pg="${i}">${i + 1}쪽</button>`).join("");
+  $("count").textContent = `${total()}마디${PG > 1 ? ` · ${PG}쪽` : ""} · ${normMeter(S.meter) || "4/4"} · A4 ${st.orient === "p" ? "세로" : "가로"} · 마디를 눌러 코드 입력`;
   $("appTitle").textContent = S.title.replace(/\s*\n\s*/g, " ") || "제목 없는 곡";
 }
 cv.addEventListener("click", e => {
@@ -651,9 +671,10 @@ cv.addEventListener("click", e => {
   const c = cells.find(c => mx >= c.x && mx <= c.x + c.w && my >= c.y && my <= c.y + c.h);
   if (c) openEd(c.k);
 });
+$("pageNav").addEventListener("click", e => { const b = e.target.closest("[data-pg]"); if (!b) return; curPage = +b.dataset.pg; if (sel && pageOf(sel) !== curPage) closeEd(); else render(); });
 const cin = $("cin");
 function openEd(k) {
-  sel = Math.max(1, Math.min(total(), k)); $("ed").hidden = false; document.body.classList.add("editing");
+  sel = Math.max(1, Math.min(total(), k)); curPage = pageOf(sel); $("ed").hidden = false; document.body.classList.add("editing");
   $("edBar").textContent = `마디 ${sel} / ${total()}`;
   cin.value = S.chords[sel] || ""; cin.inputMode = db.kbd ? "text" : "none";
   fillBarMeter(); fillMarks();
@@ -906,7 +927,7 @@ $("addCus").onclick = () => { const pal = ["#F4A3A3", "#9AD0F5", "#F7D774", "#B7
 $("addSec").onclick = () => { snap(); const last = S.sections[S.sections.length - 1], from = last ? last.to + 1 : 1;
   S.sections.push({idx: Math.max(0, last ? Math.min(last.idx + 1, st.legend.length - 1) : 0), from, to: from + 7}); renderSecs(); update(); };
 $("addRow").onclick = () => { snap(); const last = S.rowBars[S.rowBars.length - 1];
-  S.rowBars.push({row: last ? Math.min(last.row + 1, st.rows) : 1, bars: 5}); renderRows(); update(); };
+  S.rowBars.push({row: last ? Math.min(last.row + 1, st.rows * pagesN()) : 1, bars: 5}); renderRows(); update(); };
 
 $("tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return;
   document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x === b));
@@ -928,28 +949,30 @@ $("delSong").onclick = e => twoTap(e.currentTarget, "이 곡 삭제", () => {
   openSong(db.songs.sort((a, b) => b.updated - a.updated)[0]); toast("삭제했어요"); });
 
 /* ---------- export ---------- */
-function exportCanvas() { const [W, H] = dims(), s = 300 / 25.4, c = document.createElement("canvas");
-  c.width = Math.round(W * s); c.height = Math.round(H * s); draw(c.getContext("2d"), s, 0); return {c, W, H}; }
+function exportCanvas(page) { const [W, H] = dims(), s = 300 / 25.4, c = document.createElement("canvas");
+  c.width = Math.round(W * s); c.height = Math.round(H * s); draw(c.getContext("2d"), s, 0, page || 0); return {c, W, H}; }
 const toBlob = (c, type, q) => new Promise(r => c.toBlob(r, type, q));
 async function buildPdf() {
-  const {c, W, H} = exportCanvas();
-  const jpg = new Uint8Array(await (await toBlob(c, "image/jpeg", 0.93)).arrayBuffer());
-  const wpt = (W / 25.4 * 72).toFixed(2), hpt = (H / 25.4 * 72).toFixed(2), enc = new TextEncoder(), parts = [], offs = [];
-  let len = 0;
+  const PG = pagesN(), imgs = [];
+  for (let i = 0; i < PG; i++) { const {c, W, H} = exportCanvas(i);
+    imgs.push({w: c.width, h: c.height, W, H, jpg: new Uint8Array(await (await toBlob(c, "image/jpeg", 0.93)).arrayBuffer())}); }
+  const enc = new TextEncoder(), parts = [], offs = []; let len = 0;
   const put = x => { const b = typeof x === "string" ? enc.encode(x) : x; parts.push(b); len += b.length; };
   const obj = (n, body) => { offs[n] = len; put(`${n} 0 obj\n${body}\nendobj\n`); };
+  const pageNo = i => 3 + i * 3;
   put("%PDF-1.4\n");
   obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
-  obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
-  obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${wpt} ${hpt}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`);
-  offs[4] = len;
-  put(`4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${c.width} /Height ${c.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>\nstream\n`);
-  put(jpg); put("\nendstream\nendobj\n");
-  const cs = `q ${wpt} 0 0 ${hpt} 0 0 cm /Im0 Do Q`;
-  obj(5, `<< /Length ${cs.length} >>\nstream\n${cs}\nendstream`);
-  const x = len;
-  put(`xref\n0 6\n0000000000 65535 f \n${[1, 2, 3, 4, 5].map(n => String(offs[n]).padStart(10, "0") + " 00000 n \n").join("")}`);
-  put(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${x}\n%%EOF`);
+  obj(2, `<< /Type /Pages /Kids [${imgs.map((_, i) => pageNo(i) + " 0 R").join(" ")}] /Count ${PG} >>`);
+  imgs.forEach((im, i) => { const n = pageNo(i), wpt = (im.W / 25.4 * 72).toFixed(2), hpt = (im.H / 25.4 * 72).toFixed(2);
+    obj(n, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${wpt} ${hpt}] /Resources << /XObject << /Im0 ${n + 1} 0 R >> >> /Contents ${n + 2} 0 R >>`);
+    offs[n + 1] = len;
+    put(`${n + 1} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.jpg.length} >>\nstream\n`);
+    put(im.jpg); put("\nendstream\nendobj\n");
+    const cs = `q ${wpt} 0 0 ${hpt} 0 0 cm /Im0 Do Q`;
+    obj(n + 2, `<< /Length ${cs.length} >>\nstream\n${cs}\nendstream`); });
+  const N = 3 + PG * 3, x = len;
+  put(`xref\n0 ${N}\n0000000000 65535 f \n${Array.from({length: N - 1}, (_, i) => String(offs[i + 1]).padStart(10, "0") + " 00000 n \n").join("")}`);
+  put(`trailer\n<< /Size ${N} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF`);
   return new Blob(parts, {type: "application/pdf"});
 }
 const fname = ext => `${(S.title.replace(/\s*\n\s*/g, " ") || "코드표").replace(/[\\/:*?"<>|]/g, "_")}.${ext}`;
@@ -962,8 +985,8 @@ async function saveFile(name, data) {
 }
 async function doSave(kind) {
   toast("파일을 만드는 중…");
-  try { const data = kind === "pdf" ? await buildPdf() : await toBlob(exportCanvas().c, "image/png");
-    await saveFile(fname(kind), data); toast("저장했어요. 노트인에서 불러오세요."); }
+  try { const data = kind === "pdf" ? await buildPdf() : await toBlob(exportCanvas(curPage).c, "image/png");
+    await saveFile(kind === "png" && pagesN() > 1 ? fname(kind).replace(/\.png$/, `_${curPage + 1}쪽.png`) : fname(kind), data); toast("저장했어요. 노트인에서 불러오세요."); }
   catch (e) { toast(e && e.code === "declined" ? "저장을 취소했어요" : "저장하지 못했어요. 다시 시도해 주세요."); }
 }
 $("pdf").onclick = () => doSave("pdf");
